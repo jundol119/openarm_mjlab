@@ -29,6 +29,7 @@ dependencies = [
   "openarm-mujoco==2.3.0",
   "mjlab==1.6.0",
   "mjviser==0.0.14",
+  "pynput>=1.8.2",
 ]
 
 [project.urls]
