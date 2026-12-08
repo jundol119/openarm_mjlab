@@ -6,6 +6,9 @@ acceleration limits; when it is released the Leader stops.
 --plot chooses the windows: relative (Follower pose in the Leader EE frame)
 and ft (both wrist force/torque sensors); both by default, none with --plot.
 
+The viewer opens on the left half of the screen, without its side panels
+and showing contact points, with the plots stacked on the right half.
+
 Keys are read from X with pynput (press and release events), whichever window
 has focus; run it from a terminal, which hides and discards the typed keys.
 """
@@ -318,6 +321,9 @@ def main():
                 relative_plot="relative" in args.plot,
                 follower_control=args.follower,
                 leader_control=args.leader_control,
+                show_ui=False,
+                contact_points=True,
+                tile=True,  # viewer left, F/T top right, relative pose bottom right
             )
     finally:
         signal.signal(signal.SIGINT, previous_handler)

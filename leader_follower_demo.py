@@ -30,6 +30,7 @@ from control_demo import (  # joint_position is re-exported for demo_sequence
     site_pose,
 )
 from plot_process import PlotWindow
+from window_layout import tile_windows
 
 # Front grasp of a long cylindrical rod along world y on two cradles: the
 # fingers point along +x and close vertically across the rod.
@@ -750,6 +751,9 @@ def run(
     relative_plot=True,
     follower_control="impedance",
     leader_control="position",
+    show_ui=True,
+    contact_points=False,
+    tile=False,
 ):
     """Run the shared scene, returning peak measured closure errors in mm and deg.
 
@@ -761,6 +765,9 @@ def run(
     close(), called when the run ends.
     relative_plot=False hides the relative pose window. follower_control and
     leader_control are "impedance" (Cartesian impedance) or "position" (CLIK).
+    show_ui=False hides the viewer's side panels, contact_points=True shows
+    the contact points, and tile=True puts the viewer on the left half of the
+    screen with the plot windows stacked on the right half.
     """
     cfg, model, data = make_scene(scene or insertion_scene)
     monitors = [make(model, headless) for make in monitors]
@@ -781,12 +788,21 @@ def run(
             if relative_plot:
                 plot = RelativePosePlot(np.asarray(relative_pose[3:], dtype=float))
                 windows.callback(plot.window.close)
-            viewer = mujoco.viewer.launch_passive(model, data)
+            viewer = mujoco.viewer.launch_passive(
+                model, data, show_left_ui=show_ui, show_right_ui=show_ui
+            )
             windows.callback(close_viewer, viewer)
             viewer.cam.lookat[:] = model.stat.center
             viewer.cam.distance = cfg.viewer.distance
             viewer.cam.azimuth = cfg.viewer.azimuth
             viewer.cam.elevation = cfg.viewer.elevation
+            with viewer.lock():
+                viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = contact_points
+            if tile:
+                live = [getattr(monitor, "window", None) for monitor in monitors]
+                if plot is not None:
+                    live.append(plot.window)
+                tile_windows([window for window in live if window is not None])
         wall_start = time.monotonic()
         next_sync = next_draw = 0.0
         dt = model.opt.timestep
