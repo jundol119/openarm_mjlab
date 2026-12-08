@@ -29,6 +29,7 @@ from control_demo import (  # joint_position is re-exported for demo_sequence
     rotation_matrix,
     site_pose,
 )
+from plot_process import PlotWindow
 
 # Front grasp of a long cylindrical rod along world y on two cradles: the
 # fingers point along +x and close vertically across the rod.
@@ -670,24 +671,19 @@ class LiveFigure:
         self.fig.canvas.flush_events()
 
 
-class RelativePosePlot:
-    """Relative pose of the Follower in Leader EE coordinates.
+class RelativePoseView:
+    """Window of RelativePosePlot, built in its plot process.
 
     Dashed lines are the commanded T_LF and solid lines the measured one, with
     x, y, z and roll, pitch, yaw in red, green and blue.
     """
 
-    def __init__(self, center_rpy):
+    def __init__(self):
         self.fig, self.axes = plt.subplots(
             2, 1, sharex=True, figsize=(8, 7), layout="constrained"
         )
         self.fig.canvas.manager.set_window_title("OpenArm relative pose")
         self.fig.suptitle("Follower in Leader EE frame | dashed reference, solid state")
-        # Angles are wrapped to +-180 deg around the preset to avoid jumps.
-        self.center = np.concatenate((np.zeros(3), center_rpy))
-        length = int(PLOT_WINDOW / PLOT_SAMPLE) + 1
-        self.times = deque(maxlen=length)
-        self.samples = deque(maxlen=length)
         self.lines = []
         for axis, ylabel, labels in zip(
             self.axes,
@@ -704,6 +700,25 @@ class RelativePosePlot:
         self.axes[-1].set_xlabel("Time from now [s]")
         self.live = LiveFigure(self.fig, self.axes)
 
+    def draw(self, data):
+        times, values = data
+        for index, (reference, state) in enumerate(self.lines):
+            reference.set_data(times, values[:, 0, index])
+            state.set_data(times, values[:, 1, index])
+        self.live.refresh()
+
+
+class RelativePosePlot:
+    """Relative pose of the Follower in Leader EE coordinates, in its own window."""
+
+    def __init__(self, center_rpy):
+        # Angles are wrapped to +-180 deg around the preset to avoid jumps.
+        self.center = np.concatenate((np.zeros(3), center_rpy))
+        length = int(PLOT_WINDOW / PLOT_SAMPLE) + 1
+        self.times = deque(maxlen=length)
+        self.samples = deque(maxlen=length)
+        self.window = PlotWindow(RelativePoseView)
+
     def values(self, pose):
         if pose is None:
             return np.full(6, np.nan)
@@ -719,11 +734,7 @@ class RelativePosePlot:
         if not self.samples:
             return
         times = np.array(self.times) - self.times[-1]
-        values = np.array(self.samples)
-        for index, (reference, state) in enumerate(self.lines):
-            reference.set_data(times, values[:, 0, index])
-            state.set_data(times, values[:, 1, index])
-        self.live.refresh()
+        self.window.send((times, np.array(self.samples)))
 
 
 def run(
@@ -746,7 +757,8 @@ def run(
     any object whose step(data, dt) returns (linked, finished).
     scene(cfg) edits the scene config instead of insertion_scene. Each of
     monitors(model, headless) builds an object with record(time, data), called
-    every physics step, and update(), called with the plots when not headless.
+    every physics step, update(), called with the plots when not headless, and
+    close(), called when the run ends.
     relative_plot=False hides the relative pose window. follower_control and
     leader_control are "impedance" (Cartesian impedance) or "position" (CLIK).
     """
@@ -762,18 +774,19 @@ def run(
         sequence = MotionSequence(controller, motions, relative_pose)
     peak = np.zeros(2)
     with ExitStack() as windows:
+        for monitor in monitors:
+            windows.callback(monitor.close)
         viewer = plot = None
         if not headless:
             if relative_plot:
                 plot = RelativePosePlot(np.asarray(relative_pose[3:], dtype=float))
-                windows.callback(plt.close, plot.fig)
+                windows.callback(plot.window.close)
             viewer = mujoco.viewer.launch_passive(model, data)
             windows.callback(close_viewer, viewer)
             viewer.cam.lookat[:] = model.stat.center
             viewer.cam.distance = cfg.viewer.distance
             viewer.cam.azimuth = cfg.viewer.azimuth
             viewer.cam.elevation = cfg.viewer.elevation
-            plt.show(block=False)
         wall_start = time.monotonic()
         next_sync = next_draw = 0.0
         dt = model.opt.timestep

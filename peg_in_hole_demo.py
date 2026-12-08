@@ -27,6 +27,7 @@ from leader_follower_demo import (
     grasp_pose,
     pregrasp_pose,
 )
+from plot_process import PlotWindow
 
 SIDES = ("left", "right")
 INSERTION_DEPTH = 0.06  # m pushed through the wall, along world -y
@@ -106,18 +107,10 @@ class WristWrench:
         return np.array(wrenches)
 
 
-class WrenchMonitor:
-    """Record both wrist wrenches; plot the last PLOT_WINDOW s unless headless."""
+class WrenchView:
+    """Window of WrenchMonitor, built in its plot process."""
 
-    PERIOD = 0.01  # s between samples
-
-    def __init__(self, model, headless):
-        self.wrench = WristWrench(model)
-        length = int(PLOT_WINDOW / self.PERIOD) + 1
-        self.times, self.samples = deque(maxlen=length), deque(maxlen=length)
-        self.fig = None
-        if headless:
-            return
+    def __init__(self):
         self.fig, axes = plt.subplots(
             2, 2, sharex=True, figsize=(10, 6), layout="constrained"
         )
@@ -139,7 +132,28 @@ class WrenchMonitor:
         for axis in axes[-1]:
             axis.set_xlabel("Time from now [s]")
         self.live = LiveFigure(self.fig, axes.flat)
-        plt.show(block=False)
+
+    def draw(self, data):
+        times, values = data
+        for line, side, index in self.lines:
+            line.set_data(times, values[:, side, index])
+        self.live.refresh()
+
+
+class WrenchMonitor:
+    """Record both wrist wrenches; plot the last PLOT_WINDOW s unless headless."""
+
+    PERIOD = 0.01  # s between samples
+
+    def __init__(self, model, headless):
+        self.wrench = WristWrench(model)
+        length = int(PLOT_WINDOW / self.PERIOD) + 1
+        self.times, self.samples = deque(maxlen=length), deque(maxlen=length)
+        self.window = None if headless else PlotWindow(WrenchView)
+
+    def close(self):
+        if self.window is not None:
+            self.window.close()
 
     def record(self, time, data):
         if not self.times or time >= self.times[-1] + self.PERIOD:
@@ -147,13 +161,10 @@ class WrenchMonitor:
             self.samples.append(self.wrench(data))
 
     def update(self):
-        if self.fig is None or not self.samples:
+        if self.window is None or not self.samples:
             return
         times = np.array(self.times) - self.times[-1]
-        values = np.array(self.samples)
-        for line, side, index in self.lines:
-            line.set_data(times, values[:, side, index])
-        self.live.refresh()
+        self.window.send((times, np.array(self.samples)))
 
 
 def peg_in_hole_sequence(leader):

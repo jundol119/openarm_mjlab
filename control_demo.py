@@ -13,6 +13,8 @@ import mujoco.viewer
 import numpy as np
 from mjlab.scene import Scene
 
+from plot_process import PlotWindow
+
 from openarm_mjlab.tasks.bimanual_lift.bimanual_lift_env_cfg import (
     openarm_bimanual_lift_env_cfg,
 )
@@ -342,11 +344,11 @@ class Arm:
         return np.clip(ctrl, *self.ctrl_range.T), torque
 
 
-class TrackingPlot:
-    """Display the selected feedback signals for one arm."""
+class TrackingView:
+    """Window of TrackingPlot, built in its plot process."""
 
-    def __init__(self, side, plot_types, home_orientation):
-        self.figure, self.axes = plt.subplots(
+    def __init__(self, side, plot_types):
+        self.fig, self.axes = plt.subplots(
             1,
             len(plot_types),
             sharex=True,
@@ -355,13 +357,8 @@ class TrackingPlot:
             layout="constrained",
         )
         self.axes = self.axes[0]
-        self.plot_types = plot_types
-        self.world_to_home_rotation = home_orientation.reshape(3, 3).T.copy()
-        self.figure.canvas.manager.set_window_title(f"OpenArm {side} tracking")
-        self.figure.suptitle(f"OpenArm {side} arm | dashed reference, solid state")
-        # Keep the last 30 seconds at the 100 Hz logging rate during the hold.
-        self.times = deque(maxlen=3000)
-        self.samples = deque(maxlen=3000)
+        self.fig.canvas.manager.set_window_title(f"OpenArm {side} tracking")
+        self.fig.suptitle(f"OpenArm {side} arm | dashed reference, solid state")
         self.groups = []
         joint_colors = (
             "#9467bd",
@@ -404,6 +401,32 @@ class TrackingPlot:
             pairs.append((reference, state))
         self.groups.append(pairs)
 
+    def draw(self, data):
+        times, groups = data
+        for axis, pairs, values in zip(self.axes, self.groups, groups):
+            for dimension, (reference, state) in enumerate(pairs):
+                reference.set_data(times, values[:, 0, dimension])
+                state.set_data(times, values[:, 1, dimension])
+            axis.relim()
+            axis.autoscale_view()
+        self.fig.canvas.draw_idle()
+
+
+class TrackingPlot:
+    """Record the selected feedback signals for one arm, shown unless headless."""
+
+    def __init__(self, side, plot_types, home_orientation, show=True):
+        self.plot_types = plot_types
+        self.world_to_home_rotation = home_orientation.reshape(3, 3).T.copy()
+        # Keep the last 30 seconds at the 100 Hz logging rate during the hold.
+        self.times = deque(maxlen=3000)
+        self.samples = deque(maxlen=3000)
+        self.window = PlotWindow(TrackingView, side, plot_types) if show else None
+
+    def close(self):
+        if self.window is not None:
+            self.window.close()
+
     def record(self, data, arm, references):
         qref, pose_ref, torque = references
         tip = data.site(arm.site)
@@ -428,18 +451,13 @@ class TrackingPlot:
         self.samples.append(tuple(sample[kind] for kind in self.plot_types))
 
     def update(self):
-        if not self.samples or not plt.fignum_exists(self.figure.number):
+        if self.window is None or not self.samples:
             return
-        times = np.array(self.times)
-        for index, (axis, pairs) in enumerate(zip(self.axes, self.groups)):
-            values = np.array([sample[index] for sample in self.samples])
-            for dimension, (reference, state) in enumerate(pairs):
-                reference.set_data(times, values[:, 0, dimension])
-                state.set_data(times, values[:, 1, dimension])
-            axis.relim()
-            axis.autoscale_view()
-        self.figure.canvas.draw_idle()
-        self.figure.canvas.flush_events()
+        groups = [
+            np.array([sample[index] for sample in self.samples])
+            for index in range(len(self.plot_types))
+        ]
+        self.window.send((np.array(self.times), groups))
 
 
 def close_viewer(viewer):
@@ -512,10 +530,11 @@ def run(
     with ExitStack() as windows:
         plots = {}
         for arm in sides:
-            plot = TrackingPlot(arm, plot_types, data.site(arms[arm].site).xmat)
+            plot = TrackingPlot(
+                arm, plot_types, data.site(arms[arm].site).xmat, show=not headless
+            )
             plots[arm] = plot
-            if not headless:
-                windows.callback(plt.close, plot.figure)
+            windows.callback(plot.close)
         viewer = None
         if not headless:
             viewer = mujoco.viewer.launch_passive(model, data)
@@ -524,7 +543,6 @@ def run(
             viewer.cam.distance = cfg.viewer.distance
             viewer.cam.elevation = cfg.viewer.elevation
             viewer.cam.azimuth = cfg.viewer.azimuth
-            plt.show(block=False)
         next_sample = next_draw = 0.0
         start = time.monotonic()
         while (viewer is None or viewer.is_running()) and not (

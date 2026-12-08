@@ -39,6 +39,7 @@ from leader_follower_demo import (
     shifted,
 )
 from peg_in_hole_demo import WristWrench, add_ft_sensors, tool_body
+from plot_process import PlotWindow
 
 SIDE = "left"
 TESTS = ("force", "displacement")
@@ -185,16 +186,15 @@ class DisturbanceTest:
         )
 
 
-class DisturbancePlot:
-    """Left arm wrist F/T, EE position reference and state, joint torques."""
+class DisturbanceView:
+    """Window of DisturbancePlot, built in its plot process."""
 
-    def __init__(self, test):
-        self.test = test
+    def __init__(self, control, test):
         fig, axes = plt.subplots(
             3, 2, sharex=True, figsize=(12, 8), layout="constrained"
         )
         fig.canvas.manager.set_window_title("OpenArm left arm disturbance test")
-        fig.suptitle(f"Left arm, {test.control} control | {test.test} disturbance")
+        fig.suptitle(f"Left arm, {control} control | {test} disturbance")
         self.fig, self.axes, self.lines = fig, axes, []
         rgb = ("red", "green", "blue")
 
@@ -208,7 +208,7 @@ class DisturbancePlot:
             plot(axes[i, 1], 6 + i, "ref", "black", "--")
             plot(axes[i, 1], 9 + i, "state", color)
             axes[i, 1].set_ylabel(f"EE {name} [mm]")
-        if test.test == "force":
+        if test == "force":
             plot(axes[0, 0], 21, "applied Fz", "black", "--")
         for j in range(7):
             plot(axes[2, 0], 12 + j, f"j{j + 1}", plt.cm.tab10(j))
@@ -221,17 +221,28 @@ class DisturbancePlot:
         for axis in axes[-1]:
             axis.set_xlabel("Test time [s]")
 
-    def update(self):
-        if not self.test.samples or not plt.fignum_exists(self.fig.number):
-            return
-        times, values = np.array(self.test.times), np.array(self.test.samples)
+    def draw(self, data):
+        times, values = data
         for line, column in self.lines:
             line.set_data(times, values[:, column])
         for axis in self.axes.flat:
             axis.relim()
             axis.autoscale_view()
         self.fig.canvas.draw_idle()
-        self.fig.canvas.flush_events()
+
+
+class DisturbancePlot:
+    """Left arm wrist F/T, EE position reference and state, joint torques."""
+
+    def __init__(self, test):
+        self.test = test
+        self.window = PlotWindow(DisturbanceView, test.control, test.test)
+
+    def update(self):
+        if not self.test.samples:
+            return
+        times, values = np.array(self.test.times), np.array(self.test.samples)
+        self.window.send((times, values))
 
 
 def run(test_name, control, force, depth, headless=False, stop_requested=None):
@@ -250,7 +261,6 @@ def run(test_name, control, force, depth, headless=False, stop_requested=None):
             viewer.cam.distance = cfg.viewer.distance
             viewer.cam.azimuth = cfg.viewer.azimuth
             viewer.cam.elevation = cfg.viewer.elevation
-            plt.show(block=False)
         wall_start, next_draw, dt = time.monotonic(), 0.0, model.opt.timestep
         finished = False
         while (viewer is None or viewer.is_running()) and not (
@@ -329,9 +339,9 @@ def main():
         signal.signal(signal.SIGINT, previous_handler)
     if test.samples:
         report(test)
-    if plot is not None and plt.fignum_exists(plot.fig.number):
+    if plot is not None and plot.window.is_open():
         plot.update()
-        plt.show()  # keep the plot open after the viewer closes
+        plot.window.wait()  # keep the plot open after the viewer closes
 
 
 if __name__ == "__main__":
